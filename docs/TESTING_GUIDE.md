@@ -1,3 +1,5 @@
+[TESTING_GUIDE.md](https://github.com/user-attachments/files/36820563/TESTING_GUIDE.md)
+
 # Testing guide
 
 How to reproduce every check of the three contracts (`EthIntelligence` = verdict, `EthOutcomeLedger` = ledger,
@@ -8,10 +10,10 @@ How to reproduce every check of the three contracts (`EthIntelligence` = verdict
 | Level | What it proves | Needs | Time | Section |
 |---|---|---|---|---|
 | 1a Static (`genvm-lint`) | each contract loads as a GenVM contract, schema is valid | Python 3.12 | seconds | [1](#1-level-1-static-checks-and-direct-mode) |
-| 1b Direct mode (523 tests) | contract and client logic under CPython with a mocked LLM and mocked web. **Not** validator consensus, **not** GenVM WASM | GenVM SDK v0.2.16 tarball | about 80 s | [1](#1-level-1-static-checks-and-direct-mode) |
-| 1c Mutation sets | the tests catch deliberate bugs (139 contract mutants, 11 client/UI mutants) | as 1b | 50 min + 1 min | [1](#1-level-1-static-checks-and-direct-mode) |
+| 1b Direct mode (556 tests) | contract and client logic under CPython with a mocked LLM and mocked web. **Not** validator consensus, **not** GenVM WASM | GenVM SDK v0.2.16 tarball | about 80 s | [1](#1-level-1-static-checks-and-direct-mode) |
+| 1c Mutation sets | the tests catch deliberate bugs (151 contract mutants, 11 client/UI mutants) | as 1b | 50 min + 1 min | [1](#1-level-1-static-checks-and-direct-mode) |
 | 2 gltest on Studio | a real node: child transactions, value transfer, real validators with LLM and web access | funded Studio accounts | 5 min + 5 min | [2](#2-level-2-gltest-on-a-live-node) |
-| 3 Studio runbook | everything by hand, on the exact deployments handed to a reviewer | three funded accounts | about 6 h of work plus 3-8 days of waiting | [3](#3-level-3-manual-studio-runbook) |
+| 3 Studio runbook | everything by hand, on the exact deployments handed to a reviewer | three funded accounts | about 6 h of work plus about 3 days of waiting | [3](#3-level-3-manual-studio-runbook) |
 
 Direct mode cannot load two contracts at once and swallows `emit`, so the cross-contract chain
 (verdict -> ledger -> bounty) is only proven at levels 2 and 3.
@@ -47,18 +49,18 @@ for f in contracts/*.py; do genvm-lint check $f; done
 # expected for each file: "Lint passed (3 checks)" and "Validation passed"
 #   eth_analyst_bounty.py   16 methods (9 view, 7 write)
 #   eth_intelligence.py     24 methods (14 view, 10 write)
-#   eth_outcome_ledger.py   16 methods (11 view, 5 write)
+#   eth_outcome_ledger.py   19 methods (13 view, 6 write)
 
-# 1b direct mode: contracts (463 tests) and client/UI on a fake RPC (60 tests)
+# 1b direct mode: contracts (496 tests) and client/UI on a fake RPC (60 tests)
 python -m pytest tests/direct tests/unit -q
-# expected: 523 passed
+# expected: 556 passed
 
 # 1c mutation sets: every mutant MUST be caught
 python scripts/mutate_client.py     # 11 mutants,  expected last line: SURVIVORS: none
-python scripts/mutate.py            # 139 mutants (verdict 68, ledger 35, bounty 36), about 50 min, SURVIVORS: none
+python scripts/mutate.py            # 151 mutants (verdict 68, ledger 47, bounty 36), about 60 min, SURVIVORS: none
 ```
 
-Tests per file (direct 463, client/UI 60):
+Tests per file (direct 496, client/UI 60):
 
 | File | Tests | Area |
 |---|---:|---|
@@ -66,8 +68,8 @@ Tests per file (direct 463, client/UI 60):
 | `tests/direct/test_layers.py` | 53 | five layers, arithmetic and AI modes, equivalence |
 | `tests/direct/test_hardening.py` | 25 | open cap, pause, ownership, ledger re-pointing, frozen modes |
 | `tests/direct/test_v5_identity.py` | 30 | snapshot identity and canonical form |
-| `tests/direct/test_ledger.py` | 105 | register, resolve, candle rules, scorecards, subscribers |
-| `tests/direct/test_bounty.py` | 79 | money flow, commit/deliver/settle/expire rules |
+| `tests/direct/test_ledger.py` | 137 | register, resolve, candle rules, scorecards, subscribers, price host switch, exchange adapters |
+| `tests/direct/test_bounty.py` | 80 | money flow, commit/deliver/settle/expire rules |
 | `tests/direct/test_bounty_fuzz.py` | 41 | solvency invariants under random sequences |
 | `tests/direct/test_review_findings.py` | 50 | regressions for the review findings F1-F8 |
 | `tests/direct/test_builder_integration.py` | 2 | snapshot builder |
@@ -138,8 +140,9 @@ Deploy in this order, from the files in `contracts/`:
 
 1. verdict `eth_intelligence.py` (no constructor arguments) -> `VERDICT`
 2. ledger `eth_outcome_ledger.py` with `(VERDICT, "https://data-api.binance.vision/api/v3/klines?symbol=ETHUSDT&interval=1h&startTime={start_ms}&limit=1", 300, 300)` -> `LEDGER`
-   (the default host `api.binance.com` answers `HTTP status 451` to the hosted-Studio validators; the template is
-   immutable, so a wrong choice means a redeploy)
+   (the default host `api.binance.com` answered `HTTP status 451` to the hosted-Studio validators. The owner can switch the
+   host later without redeploying: `set_price_host(host)` takes one of the built-in exchanges listed by
+   `get_price_sources()`, see 1.5 and 9.7)
 3. bounty `eth_analyst_bounty.py` with `(LEDGER)` -> `BOUNTY`
 
 Accounts used below:
@@ -167,7 +170,7 @@ These two fields are fixed at deployment, so a mismatch means you are looking at
   snapshot right before use: it is valid for 24 hours from its `observed_at`. A different number gives a different id.
   ```bat
   python scripts\studio_snapshot.py 41
-  python scripts\studio_snapshot.py 51 --horizon 7 --bounty-ref 3
+  python scripts\studio_snapshot.py 51 --horizon 1 --bounty-ref 3
   ```
   Check the printed `horizon_days=... bounty_ref=...` line against the step. If a leftover command line is in the
   window, press Esc first: pasting a new command after old text runs both as one line.
@@ -205,7 +208,7 @@ These two fields are fixed at deployment, so a mismatch means you are looking at
 | 8 Bounty payout attempts | a directional verdict (`bullish`/`bearish`) for the win path | 30 min per round | 1 |
 | 9 Resolve on real candles | outcome from real prices, price-range rule | 35 min | ACC1 only |
 | 10 gltest on final addresses | automatic scenarios on the same contracts | 40 min | 1 |
-| 11 Time-gated checks | `expire` with forfeited bond, resolution and payout | 3-8 days of waiting | 7 and 8 |
+| 11 Time-gated checks | `expire` with forfeited bond, resolution and payout | about 3 days of waiting | 7 and 8 |
 
 Order that saves time: 1, then 7 and 8 at once (they start the long timers), then 2, 3, 4, 5, 6, 9, 10, and 11 last.
 Blocks 2, 3, 4 are independent of each other but use ACC1 one after another.
@@ -220,7 +223,7 @@ means redeploy.
 `get_ledger_history()` contains `LEDGER`; `get_policy()`: `ledger_set` = true, `max_age_s` = 86400,
 `max_open_per_sender` = 20, `paused_until_s` = 0, `pending_owner` empty.
 
-**1.3 Bounty (view).** `BOUNTY.get_config()`: `ledger` = `LEDGER`, `min_horizon_days` = 7, `max_horizon_days` = 90,
+**1.3 Bounty (view).** `BOUNTY.get_config()`: `ledger` = `LEDGER`, `min_horizon_days` = 1, `max_horizon_days` = 90,
 `min_reward` = 1, `min_delivery_window_s` = 3600, `max_delivery_window_s` = 172800, `arrival_grace_s` = 259200,
 `resolve_grace_s` = 1209600. `get_solvency()`: all amounts 0, `ok` = true. `get_bounty_count()` = 0.
 
@@ -228,7 +231,7 @@ means redeploy.
 a list with the bounty address (letter case may differ).
 
 **1.5 A stranger cannot manage.** ACC2, `LEDGER.add_subscriber(<any address>)`: refused `unauthorized: owner only`.
-ACC2, `VERDICT.set_policy(max_age_s=86400, pause_hours=0, max_open_per_sender=20)`: refused `unauthorized: owner only`.
+ACC2, `VERDICT.set_policy(max_age_s=86400, pause_hours=0, max_open_per_sender=20)`: refused `unauthorized: owner only`. ACC3, `LEDGER.set_price_host(api.kraken.com)`: refused `unauthorized: owner only`.
 
 ### Block 2. Verdict main path (about 50 min)
 
@@ -344,7 +347,7 @@ observed_at=2026-10-01T12:20:00Z, asserted_price_e8=100000000)`: refused
 
 Contract `BOUNTY`. Start 6.4 early. Record `get_solvency()` before 6.1 as the baseline.
 
-**6.1 Create, cancel, withdraw.** ACC1 `create_bounty(horizon_days=7, commit_window_s=3600, delivery_window_s=3600,
+**6.1 Create, cancel, withdraw.** ACC1 `create_bounty(horizon_days=1, commit_window_s=3600, delivery_window_s=3600,
 min_conviction=0)`, Value 2: `SUCCESS`, the response is the number (N_a). `get_bounty(N_a)`: `OPEN`, `client` = ACC1
 in lower case, `reward` = 2000000000000000000; `get_solvency()`: `locked_total` = baseline + 2 GEN, `ok` = true.
 ACC2 `cancel_bounty(N_a)`: refused `unauthorized: only the client`. ACC1 `cancel_bounty(N_a)`: `SUCCESS`; `CANCELLED`;
@@ -352,9 +355,9 @@ ACC2 `cancel_bounty(N_a)`: refused `unauthorized: only the client`. ACC1 `cancel
 `claimable_total` = 0. A second `withdraw`: refused `nothing to withdraw`.
 
 **6.2 Refused payable calls return the money (ACC1).** `create_bounty`, Value 2, one field changed at a time (rest:
-7 / 3600 / 3600 / 0). Each call finishes `SUCCESS` with an empty result. After each: `get_rejection(ACC1)` = the reason;
+1 / 3600 / 3600 / 0). Each call finishes `SUCCESS` with an empty result. After each: `get_rejection(ACC1)` = the reason;
 `get_bounty_count()` unchanged; `get_claimable(ACC1)` grew by 2 GEN.
-* `horizon_days=6`: `horizon_days_out_of_bounds`
+* `horizon_days=0`: `horizon_days_out_of_bounds`
 * `commit_window_s=100`: `commit_window_s_out_of_bounds`
 * `delivery_window_s=200000`: `delivery_window_s_out_of_bounds`
 * `min_conviction=101`: `min_conviction_out_of_bounds`
@@ -362,13 +365,13 @@ ACC2 `cancel_bounty(N_a)`: refused `unauthorized: only the client`. ACC1 `cancel
 
 One `withdraw` collects the money. `get_solvency()`: `unaccounted` = 0, totals back to baseline.
 
-**6.3 Commit refusals.** ACC1 `create_bounty(7, 3600, 3600, 0)`, Value 2 -> N_b. ACC1 `commit(N_b)`, Value 2: result
+**6.3 Commit refusals.** ACC1 `create_bounty(1, 3600, 3600, 0)`, Value 2 -> N_b. ACC1 `commit(N_b)`, Value 2: result
 `false`, `get_rejection(ACC1)` = `client_cannot_commit`. ACC2 `commit(N_b)`, Value 1: `false`, `get_rejection(ACC2)` =
 `bond_must_equal_reward`. ACC3 `commit(99)`, Value 2: `false`, `get_rejection(ACC3)` = `unknown_bounty`. ACC1
 `cancel_bounty(N_b)`: `SUCCESS`. Expected claimables before withdrawing: ACC1 4 GEN (reward back plus the refused
 commit), ACC2 1 GEN, ACC3 2 GEN; each calls `withdraw`. `get_solvency()`: `unaccounted` = 0, totals at baseline.
 
-**6.4 Expiry with no commit.** ACC1 `create_bounty(7, 3600, 3600, 0)`, Value 2 -> N_c; note the time. At once ACC3
+**6.4 Expiry with no commit.** ACC1 `create_bounty(1, 3600, 3600, 0)`, Value 2 -> N_c; note the time. At once ACC3
 `expire(N_c)`: refused `not expirable`. After `commit_deadline_s` (one hour or more): ACC3 `expire(N_c)`: `SUCCESS`,
 `status` = `EXPIRED_NO_COMMIT`, `get_claimable(ACC1)` = 2 GEN; ACC1 `withdraw`.
 
@@ -377,11 +380,11 @@ commit), ACC2 1 GEN, ACC3 2 GEN; each calls `withdraw`. `get_solvency()`: `unacc
 Contracts `BOUNTY` and `VERDICT`. The commit must happen within 60 minutes of creation and `analyze` within 60 minutes
 of the commit. Start the long timers of block 11 as early as possible; needs a stable internet connection.
 
-**7.1 Two bounties (ACC1).** `create_bounty(7, 3600, 3600, 0)`, Value 2, twice: N_d (delivery) and N_e (foreign
+**7.1 Two bounties (ACC1).** `create_bounty(1, 3600, 3600, 0)`, Value 2, twice: N_d (delivery) and N_e (foreign
 horizon, then expiry). Note the time. `get_solvency()`: `locked_total` = baseline + 4 GEN, `unaccounted` = 0.
 
-**7.2 Snapshots (ACC2, verdict).** `studio_snapshot.py 51 --horizon 7 --bounty-ref <N_d>`; check the line
-`horizon_days=7, bounty_ref='<N_d>'`; `submit_snapshot` -> **SIDA**. `studio_snapshot.py 52 --horizon 30 --bounty-ref
+**7.2 Snapshots (ACC2, verdict).** `studio_snapshot.py 51 --horizon 1 --bounty-ref <N_d>`; check the line
+`horizon_days=1, bounty_ref='<N_d>'`; `submit_snapshot` -> **SIDA**. `studio_snapshot.py 52 --horizon 30 --bounty-ref
 <N_e>`; check `horizon_days=30`; `submit_snapshot` -> **SIDB**.
 
 **7.3 Layers before the commit (ACC2, verdict).** For SIDA and for SIDB: `analyze_layer(macro)` then
@@ -394,7 +397,7 @@ horizon, then expiry). Note the time. `get_solvency()`: `locked_total` = baselin
 commit). `get_solvency()`: `unaccounted` = 0.
 
 **7.5 Delivery to N_d (ACC2, verdict, within 60 min of the commit).** `analyze(SIDA)`; wait for FINALIZED plus 2-3
-minutes. View: `LEDGER.get_status(SIDA)` = `REGISTERED`; `LEDGER.get_entry(SIDA)`: `bounty_ref` = N_d, `horizon_days` = 7;
+minutes. View: `LEDGER.get_status(SIDA)` = `REGISTERED`; `LEDGER.get_entry(SIDA)`: `bounty_ref` = N_d, `horizon_days` = 1;
 `BOUNTY.get_bounty(N_d)`: `DELIVERED`, `sid` = SIDA (if the stance is `inconclusive`: `SETTLED`, `result` = `abstain`,
 each side gets its own money in `get_claimable`); `BOUNTY.get_ignored(SIDA)`: empty. If the status is still
 `COMMITTED` after 15 minutes: read `get_ignored(SIDA)` and `LEDGER.get_subscriber_log()`. Record the stance, the
@@ -427,7 +430,7 @@ already satisfies this block if its stance is directional.** If it came out `neu
   band (3 %) over the horizon. Run one bullish and one bearish round at the same time: one of them is likely to win, the
   other shows the `miss` path.
 
-One round: ACC1 `create_bounty(7, 3600, 3600, 0)`, Value 2 -> N_f. ACC2: `studio_snapshot.py 60 --horizon 7
+One round: ACC1 `create_bounty(1, 3600, 3600, 0)`, Value 2 -> N_f. ACC2: `studio_snapshot.py 60 --horizon 1
 --bounty-ref <N_f>`, `submit_snapshot` (verdict), `analyze_layer(macro)`, `analyze_layer(manipulation)`. ACC2 on the
 bounty: `commit(N_f)`, Value 2 (the short number, not a snapshot id); at once `analyze` on the verdict. After FINALIZED
 plus 2-3 minutes: `get_bounty(N_f)`: `DELIVERED` and a stance. Keep a directional one for block 11; a neutral one is a
@@ -468,12 +471,25 @@ register, then ACC3 `resolve`. Expected `evidence_ok` = false, `result` = `exclu
 **9.6 Counters and immutability.** `L2.get_scorecard()`: `registered` 3, `resolved` 3, `unresolved` 0, `excluded` 2.
 ACC3 `resolve(aaaa...a)` again: refused `already resolved; resolutions are immutable`.
 
+**9.7 Price source switch and exchange adapters (L2, ACC1 owner, ACC3 stranger).** The ledger reads candles from one
+built-in exchange at a time (`get_price_sources()`: Binance hosts, `api.exchange.coinbase.com`, `api.kraken.com`,
+`www.bitstamp.net`), each with its own request and response parser. A response that is not exactly the requested hourly
+candle ends the call with an error and never records a price. Check every exchange you intend to rely on:
+ACC3 `L2.set_price_host(<host>)`: refused `unauthorized: owner only`; ACC1 `L2.set_price_host(<host>)`: `SUCCESS`;
+`get_price_host_log()` has the entry `<old>><host>@<time>`; `get_policy().price_url_template` shows the exchange URL;
+`set_price_host(evil.example.com)`: refused `host not allowed`. Register a new past-dated entry with another `snapshot_id`
+as in 9.2 (price near the real market, for example the `obs_high_e8` recorded in 9.3) and `resolve` it. Expected:
+`SUCCESS` with prices equal to the other exchanges within the usual spread; a refusal such as `price source HTTP status
+451` or `returned candle is not the requested hour` means that exchange does not work from the validators, so do not
+use it. The parsers of the non-Binance exchanges were written from the public API descriptions and tested against sample
+responses only; this step is their first real test.
+
 ### Block 10. gltest on the final addresses (about 40 min, after block 1)
 
 Run section 2 with the three environment variables set to `VERDICT`, `LEDGER`, `BOUNTY`; G3 is not part of this
 block (see section 2). Expected: all selected tests `PASSED`. Counters and `get_solvency()` grow; compare increments.
 
-### Block 11. Time-gated checks (3-8 days of waiting; minutes of work)
+### Block 11. Time-gated checks (about 3 days of waiting; minutes of work)
 
 Needs blocks 7 and 8. Write down the times when you start them. Read `get_bounty` of the delivered bounty first and note
 `resolve_deadline_s` (= analysis time + horizon + 1 hour + 14 days). Send the resolution before it: once it has passed,
@@ -487,7 +503,7 @@ When: `deliver_deadline_s` (from `get_bounty`, Unix seconds) + 259200 s (3 days)
 `forfeited_total` grew by 2 GEN (the bond burned), `ok` = true. ACC1 `withdraw`.
 
 **11.2 Resolution and payout (the delivered bounty N_d, and the directional one from block 8).**
-When: after `resolve_not_before_s` from `LEDGER.get_entry` (about 7 days and 2 hours after the analysis). ACC3,
+When: after `resolve_not_before_s` from `LEDGER.get_entry` (about 1 day and 2 hours after the analysis, up to 27 hours depending on the minute). ACC3,
 `LEDGER.resolve(snapshot_id)`; wait for FINALIZED plus a few minutes. Expected: `LEDGER.get_resolution` has a result;
 `BOUNTY.get_bounty`: `SETTLED` with the same `result`. Payout:
 * `hit` with stance `bullish` or `bearish`: `get_claimable(ACC2)` = 4 GEN (reward and bond);
@@ -511,7 +527,7 @@ verbatim, do not paraphrase). Fill [`TEST_RESULTS.md`](TEST_RESULTS.md); open fi
 
 | Symptom | Likely cause | Action |
 |---|---|---|
-| `resolve` fails with `price source HTTP status 451` | default `api.binance.com` host is blocked for validators | redeploy the ledger with `data-api.binance.vision` |
+| `resolve` fails with `price source HTTP status 451` | the configured exchange host is blocked for validators | owner: `set_price_host("data-api.binance.vision")` or another built-in exchange, then repeat `resolve` (no redeploy) |
 | `analyze` is red, several leader changes, snapshot still `SUBMITTED` | `UNDETERMINED` (validators disagreed) | call `analyze` again, count the attempts |
 | `layer macro not analyzed yet` | layers were not run first | `analyze_layer` for `macro` and `manipulation`, then `analyze` |
 | step results look like another deployment | a different contract is selected in Studio | run the fingerprint check (3.0) |
