@@ -1,15 +1,18 @@
-# { "Depends": "py-genlayer:1jb45aa8ynh2a9c9xn3b7qqh8sm5q93hwfp7jqmwsfhh8jpz09h6" }
+# v0.4.0
+# { "Depends": "py-genlayer:kzybg95x1gn21dw72m7hyg0maaap04n4nx55j9yt6fkdqxtz6bz0" }
 import json
 import re
 import datetime
 
-from genlayer import *
+import genlayer as gl
+from genlayer.types import *
+from genlayer.storage import DynArray, TreeMap
 
 SCHEMA_VERSION = "1"
 STANCES = ("bullish", "bearish", "neutral", "inconclusive")
 RESULTS = ("hit", "miss", "abstain", "excluded")
 MIN_REWARD = 1
-MIN_HORIZON_DAYS = 7
+MIN_HORIZON_DAYS = 1
 MAX_HORIZON_DAYS = 90
 MIN_COMMIT_WINDOW_S = 3600
 MAX_COMMIT_WINDOW_S = 30 * 86400
@@ -62,16 +65,11 @@ def _is_int(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-@gl.evm.contract_interface
-class _Recipient:
-    class View:
-        pass
-
-    class Write:
-        pass
+def _send(address: Address, amount: int) -> None:
+    gl.chain.Account(address).emit_transfer(u256(amount))
 
 
-class AnalystBounty(gl.Contract):
+class AnalystBounty(gl.contract.Contract):
     ledger: Address
     count: u256
     bounties: TreeMap[str, str]
@@ -92,7 +90,7 @@ class AnalystBounty(gl.Contract):
         self.forfeited_total = u256(0)
 
     def _now(self) -> int:
-        return int(parse_ts(gl.message_raw["datetime"], "tx datetime").timestamp())
+        return int(parse_ts(gl.message.raw["datetime"], "tx datetime").timestamp())
 
     def _sender(self) -> str:
         return gl.message.sender_address.as_hex.lower()
@@ -226,6 +224,19 @@ class AnalystBounty(gl.Contract):
     def on_verdict(self, snapshot_id: str, submitter: str, bounty_ref: str, stance: str, conviction: int,
                    risk_level: str, horizon_days: int, analyzed_at: str, asserted_price_e8: int) -> None:
         self._require_ledger()
+        self._apply_verdict(snapshot_id, submitter, bounty_ref, stance, conviction, horizon_days, analyzed_at)
+
+    @gl.public.write
+    def deliver(self, snapshot_id: str) -> None:
+        raw = gl.contract.get_at(self.ledger).view().get_entry(snapshot_id)
+        if not isinstance(raw, str) or raw == "":
+            raise _err("EXPECTED", "snapshot is not registered in the ledger")
+        e = json.loads(raw)
+        self._apply_verdict(e["snapshot_id"], e["submitter"], e["bounty_ref"], e["stance"], e["conviction"],
+                            e["horizon_days"], e["analyzed_at"])
+
+    def _apply_verdict(self, snapshot_id: str, submitter: str, bounty_ref: str, stance: str, conviction: int,
+                       horizon_days: int, analyzed_at: str) -> None:
         raw = self.bounties.get(bounty_ref, "")
         if raw == "":
             return
@@ -267,6 +278,17 @@ class AnalystBounty(gl.Contract):
     def on_resolution(self, snapshot_id: str, submitter: str, bounty_ref: str, stance: str, result: str,
                       evidence_ok: bool, return_bps: int, ref_open_e8: int, end_open_e8: int) -> None:
         self._require_ledger()
+        self._apply_resolution(snapshot_id, submitter, bounty_ref, stance, result)
+
+    @gl.public.write
+    def claim_resolution(self, snapshot_id: str) -> None:
+        raw = gl.contract.get_at(self.ledger).view().get_resolution(snapshot_id)
+        if not isinstance(raw, str) or raw == "":
+            raise _err("EXPECTED", "snapshot is not resolved in the ledger")
+        r = json.loads(raw)
+        self._apply_resolution(r["snapshot_id"], r["submitter"], r["bounty_ref"], r["stance"], r["result"])
+
+    def _apply_resolution(self, snapshot_id: str, submitter: str, bounty_ref: str, stance: str, result: str) -> None:
         if result not in RESULTS or stance not in STANCES:
             return
         bid = self.sid_to_bounty.get(snapshot_id, "")
@@ -314,7 +336,7 @@ class AnalystBounty(gl.Contract):
             raise _err("EXPECTED", "nothing to withdraw")
         self.claimable[who] = u256(0)
         self.claimable_total = u256(int(self.claimable_total) - amount)
-        _Recipient(gl.message.sender_address).emit_transfer(value=u256(amount))
+        _send(gl.message.sender_address, amount)
 
     @gl.public.view
     def get_bounty(self, bounty_id: str) -> str:
