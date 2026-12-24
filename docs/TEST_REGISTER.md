@@ -1,11 +1,13 @@
+[TEST_REGISTER.md](https://github.com/user-attachments/files/36820569/TEST_REGISTER.md)
+
 # Test register (v5: layers + P1/P2 hardening + bounty + round-3 review)
 Modes: **DIRECT** = in-memory GenVM SDK under CPython with mocked LLM/web (NOT validator consensus, NOT GenVM WASM) · **FAKE** = client/UI against a fake RPC (NOT a chain) · **STATIC** = linter/AST · **MUTATION** = deliberate bugs.
-Totals at last run (2026-11-20): `523 passed` (463 contract tests in direct mode + 60 client/UI tests on a fake RPC) · `genvm-lint` passes for all three contracts (verdict 24, ledger 16, bounty 16 methods) · mutation sets: **139/139 contract mutants** (`scripts/mutate.py`: verdict 68, ledger 35, bounty 36) and **11/11 client/UI mutants** (`scripts/mutate_client.py`) killed · **gltest on the hosted Studio, final deployment: G1, G2, G4, G5, G6, G7, G9 passed (7/7)**; G3 and G8 passed earlier on fresh stacks. Live results by block: `TEST_RESULTS.md`.
+Totals at last run (2026-11-27): `556 passed` (496 contract tests in direct mode + 60 client/UI tests on a fake RPC) · `genvm-lint` passes for all three contracts (verdict 24, ledger 19, bounty 16 methods) · mutation sets: **151/151 contract mutants** (`scripts/mutate.py`: verdict 68, ledger 47, bounty 36; the verdict set is from the earlier full run on an unchanged contract, ledger and bounty were re-run on the final code) and **11/11 client/UI mutants** killed · live on the hosted Studio (previous deployment): gltest G1, G2, G4, G5, G6, G7, G9 passed; ledger and bounty are being redeployed with the new code (daily horizon, switchable price host). Live results by block: `TEST_RESULTS.md`.
 Reproduce: `TESTING_GUIDE.md` (all three levels), README → Verify.
 
 | Area | Test ids | Expected | Actual | Mode | Status |
 |---|---|---|---|---|---|
-| Lint / schema, all three contracts | — | pass | passed (verdict 24, ledger 16, bounty 16 methods) | STATIC | PASS |
+| Lint / schema, all three contracts | — | pass | passed (verdict 24, ledger 19, bounty 16 methods) | STATIC | PASS |
 | Snapshot validation: ranges, types, bool, NaN, unknown keys, oversized, source cap, injection vectors, version/asset/horizon | t01–t09, t63, t64 | reject | rejected | DIRECT | PASS |
 | Timestamps: stale / future / naive tz / offset normalisation / source-after-snapshot / stale-before-analyze | t10–t15 | per rule | as expected (t15 needs `set_tx_time`) | DIRECT | PASS |
 | Duplicates, canonical identity | t16–t18 | duplicate reverts; same id | as expected | DIRECT | PASS |
@@ -35,7 +37,7 @@ Reproduce: `TESTING_GUIDE.md` (all three levels), README → Verify.
 | Verdict→ledger emission carries submitter (not whoever triggered analysis), verdict time (not asserted observation time), asserted price scaled to e8 | l40–l46 | per rule | as expected **via recorder stub** | DIRECT (stub) | PASS (stub only) |
 | **Client/UI P2**: weakest finality across layers+final; earlier-run layers ⇒ UNKNOWN; dry-run advisory (contract rejection stops, failing view does not); new id found among other senders' ids; UI locked without password/local flag; wrong/right password; non-pinned address refused until confirmed; scorecard tab warns about unresolved | t100–t112 | per rule | as expected | FAKE (AppTest) | PASS |
 | **Address forms (found in the FIRST real Studio run)**: constructor/`set_ledger`/`propose_owner` accept int (what Studio's form sent), 0x-hex lower/checksum, 20 bytes, `Address`; invalid forms (bool, negative, >=2^160, short hex, garbage, None) revert `invalid address`; stored value really is the intended address | a01–a02 (ledger), a01–a03 (hardening) | per rule | as expected | DIRECT | PASS |
-| Test sensitivity | `scripts/mutate.py`, `scripts/mutate_client.py` | every mutant caught | 139/139 contract + 11/11 client/UI killed (re-run in full after the round-3 fixes) | MUTATION | PASS |
+| Test sensitivity | `scripts/mutate.py`, `scripts/mutate_client.py` | every mutant caught | 151/151 contract + 11/11 client/UI killed (verdict 68 from the earlier full run, ledger 47 and bounty 36 re-run after the daily-horizon and price-source changes; one mutant for an unreachable defensive branch was dropped) | MUTATION | PASS |
 | **Real validator agreement** (verdict and two consensus layers recorded) | S05-S06 | recorded | `analyze` / `analyze_layer` reached agreement on the final deployment (runbook 2.6-2.7, 7.5, G7) | LIVE | **PASS** |
 | Disagreement / Undetermined / rotation statistics; tolerance calibration with many real runs | S07, SL10 | - | not run as a statistic (only single runs) | - | **NOT TESTED** |
 | **Real web access, `.status`, geo-blocking, validators agreeing on prices** | S12 | resolution with real candles | block 9 and G8: `data-api.binance.vision` works, no HTTP 451, equal prices on all validators | LIVE | **PASS** |
@@ -118,7 +120,7 @@ Final deployment (2026-11-20): G1, G2, G4, G5, G6, G9 passed in one run (337 s) 
 | G7 | verdict -> ledger -> bounty delivery via `emit(on='finalized')` | PASS |
 | G8 | resolution with real candles (dedicated ledger, past-dated entries, no waiting) | **PASS** with `data-api.binance.vision` (first attempt with `api.binance.com` FAILED: `price source HTTP status 451`, as predicted by U4b). Observed: bad $1 -> excluded (deviation 9995 bps); asserted = hour high -> evidence_ok, deviation 0, return -70 bps, flat -> bullish = miss; high +5 % -> excluded (deviation 500 bps) |
 | SR02-SR04 | `expire` with a forfeited bond: **PASS** (final deployment, runbook 11.1: `EXPIRED_NO_DELIVERY`, reward back to the client, bond into `forfeited_total`, `unaccounted` 0). Still open: bounty win payout, resolution of a 7-day verdict, client live | **PARTLY PENDING** (runbook 11.2; 3-8 days by contract rules) <!-- BLOCK11-PENDING: replace with the observed results from TEST_RESULTS.md section 5 --> |
-| U4b | High | the default price source `api.binance.com` returns HTTP 451 to the hosted-Studio validators; the ledger cannot resolve anything with it and the template is immutable | **Confirmed live; mitigated.** Deploy with `data-api.binance.vision` (official market-data-only host, same format): confirmed to work for the hosted-Studio validators by G8. The template stays immutable, so a source that breaks later still means a redeploy |
+| U4b | High | the default price source `api.binance.com` returns HTTP 451 to the hosted-Studio validators; the ledger cannot resolve anything with it and the template was immutable (since 2026-11-27 the owner can switch among built-in exchanges with `set_price_host`; not yet verified live) | **Confirmed live; mitigated.** Deploy with `data-api.binance.vision` (official market-data-only host, same format): confirmed to work for the hosted-Studio validators by G8. The template stays immutable, so a source that breaks later still means a redeploy |
 
 ## Manual Studio walk-through (runbook parts A-D) - log
 This section is the earlier walk-through on previous deployments. The run on the final deployment (blocks 1-10, block 11 pending) is in `TEST_RESULTS.md`; the runbook itself is `TESTING_GUIDE.md`, section 3.
@@ -129,7 +131,7 @@ This section is the earlier walk-through on previous deployments. The run on the
 | Ledger C1-C3 | registered entry and timestamp arithmetic, scorecards, due view, early resolve refused, rebroadcast limit, subscribers, register refusal | PASS |
 | Bounty D | create/cancel/withdraw/solvency, invalid creation, commit rules, `EXPIRED_NO_COMMIT` x4, real delivery (`DELIVERED`), `outside_delivery_window`, `horizon_mismatch`, early `expire` refused | PASS |
 | U20 | excess balance in the bounty contract that matched the value sent with refused calls | **CLOSED**: after the fix a refused payable call is credited back (`get_rejection`, `unaccounted` = 0); verified on the final deployment by runbook 6.2-6.3 and gltest G9 |
-| Time-gated | `EXPIRED_NO_DELIVERY` (forfeited bond): PASS (11.1). Win payout, main-chain `resolve` of 7-day verdicts: PENDING (runbook 11.2) <!-- BLOCK11-PENDING: fill from TEST_RESULTS.md section 5 --> |
+| Time-gated | `EXPIRED_NO_DELIVERY` (forfeited bond): PASS (11.1). Main-chain `resolve` of 7-day verdicts: **FAILED on the final deployment (11.2a): `HTTP status 451` from `api.binance.com`**, the same finding as U4b; retry of 11.2b-d and the fallback `EXPIRED_NO_RESOLUTION` (11.3) PENDING; win payout not shown live <!-- BLOCK11-PENDING: fill from TEST_RESULTS.md section 5 --> |
 Lessons recorded in the runbook: the bounty commit takes the SHORT bounty number, never a snapshot id; run the consensus layers BEFORE committing so only `analyze` has to fit the 60-minute delivery window; the Studio Value field is in GEN (the contract shows wei).
 
 ## Round-4 (manual Studio run) findings
@@ -141,3 +143,10 @@ Lessons recorded in the runbook: the bounty commit takes the SHORT bounty number
 | L2 | Info | a plain transfer to the bounty cannot be handled (the linter rejects `__receive__`) | **Open by decision**: such funds would show as `unaccounted` |
 | C1 | High (reliability) | the verdict consensus rule (stance exact, conviction within 20, risk within 1 step) gave `UNDETERMINED` after three leader rotations in 2 of 9 live `analyze` runs (30-day snapshots) and needed rotations in 3 more; only 4 of 9 passed in the first round | **Changed**: directional-score equivalence (tolerance 40, risk within 1 step, inconclusive only with inconclusive); direct tests t57-t59, mutants V04-V04f. Live effect NOT yet measured (needs the redeployed verdict) |
 
+## Changes after the first live run (2026-11-27)
+| Change | Direct tests / mutants | Live |
+|---|---|---|
+| Bounty minimum horizon 7 -> 1 day (`MIN_HORIZON_DAYS`) | `test_bounty.py` boundary tests (0 refused, 1 and 90 accepted), mutants B01-B31 and R11-R15 killed | NOT TESTED (redeployment pending) |
+| Ledger `set_price_host`: owner-only, built-in exchange list, change log, 20-change budget | `TestPriceHost` (owner only, allowlist, host unchanged, log and budget, resolution uses the new host), mutants H01-H05 killed | NOT TESTED |
+| Exchange adapters (Coinbase, Kraken, Bitstamp; Binance unchanged) with fail-safe parsing: wrong hour, error body, empty body or inconsistent candle refuse the call | `TestExchangeAdapters` (resolution through each exchange, wrong hour, error and empty bodies, inconsistent candle, blocked host replaced), mutants E01-E06, E08 killed | NOT TESTED: parsers were written from the public API descriptions and tested on sample responses only |
+<!-- REDEPLOY-PENDING: set the Live column from TEST_RESULTS.md sections 7 and 9.7 -->
