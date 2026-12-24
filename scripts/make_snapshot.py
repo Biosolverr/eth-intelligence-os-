@@ -15,3 +15,4 @@ now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 src = [{"group": g, "source_id": "manual.entry", "observed_at": now, "kind": "raw"} for g in ("price", "derivs", "flows", "macro")]
 src.append({"group": "risk", "source_id": "engine.local", "observed_at": now, "kind": "derived"})
 print(to_json(build_snapshot(raw, now, src)))
+
