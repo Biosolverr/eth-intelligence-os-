@@ -159,3 +159,4 @@ class HermesProvider(SocialProvider):
         for b in bundles:
             posts.extend(self._unpack_bundle(b))
         return posts
+
