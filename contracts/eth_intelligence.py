@@ -1,4 +1,5 @@
-# { "Depends": "py-genlayer:1jb45aa8ynh2a9c9xn3b7qqh8sm5q93hwfp7jqmwsfhh8jpz09h6" }
+# v0.4.0
+# { "Depends": "py-genlayer:kzybg95x1gn21dw72m7hyg0maaap04n4nx55j9yt6fkdqxtz6bz0" }
 
 import hashlib
 import json
@@ -6,7 +7,9 @@ import math
 import re
 import datetime
 
-from genlayer import *
+import genlayer as gl
+from genlayer.types import *
+from genlayer.storage import DynArray, TreeMap
 
 SCHEMA_VERSION = "1"
 PROMPT_VERSION = "2"
@@ -636,6 +639,13 @@ def build_prompt(snapshot: dict, quality: dict, layers: dict) -> str:
     )
 
 
+def _ask_json(prompt: str):
+    try:
+        return gl.nondet.exec_prompt(prompt, response_format="json")
+    except gl.nondet.NondetException:
+        raise _err("LLM_ERROR", "model call failed or returned invalid JSON")
+
+
 def _parse_llm_object(raw) -> dict:
     if isinstance(raw, dict):
         return raw
@@ -762,7 +772,7 @@ def validator_decision(leaders_res, leader_fn, snapshot: dict) -> bool:
     return results_equivalent(leader_data, mine)
 
 
-class EthIntelligence(gl.Contract):
+class EthIntelligence(gl.contract.Contract):
     owner: Address
     pending_owner: Address
     has_pending_owner: bool
@@ -796,7 +806,7 @@ class EthIntelligence(gl.Contract):
             self.layer_modes[layer] = "consensus" if layer in DEFAULT_CONSENSUS_LAYERS else "arith"
 
     def _tx_time(self) -> datetime.datetime:
-        return _parse_ts(gl.message_raw["datetime"], "tx datetime", assume_utc=True)
+        return _parse_ts(gl.message.raw["datetime"], "tx datetime", assume_utc=True)
 
     def _require_active(self):
         if int(self.paused_until) > int(self._tx_time().timestamp()):
@@ -879,13 +889,13 @@ class EthIntelligence(gl.Contract):
         prompt = build_layer_prompt(layer, snapshot, prior)
 
         def leader_fn():
-            raw = gl.nondet.exec_prompt(prompt, response_format="json")
+            raw = _ask_json(prompt)
             return normalize_layer_result(raw, layer, snapshot)
 
         def validator_fn(leaders_res) -> bool:
             return layer_validator_decision(leaders_res, leader_fn, layer, snapshot)
 
-        out = gl.vm.run_nondet_unsafe(leader_fn, validator_fn)
+        out = gl.vm.run_nondet(leader_fn, validator_fn)
         result = consensus_layer(layer, out, prior)
         self.layer_results[key] = json.dumps(result, sort_keys=True, separators=(",", ":"))
         return key
@@ -903,7 +913,7 @@ class EthIntelligence(gl.Contract):
 
     def _emit_registration(self, sid: str, record: dict) -> None:
         res = record["result"]
-        gl.get_contract_at(self.ledger).emit(on="finalized").register(
+        gl.contract.get_at(self.ledger).emit(on="finalized").register(
             sid, record["submitter"], record["bounty_ref"], res["stance"], int(res["conviction"]), res["risk_level"],
             int(record["horizon_days"]), record["analyzed_at"], record["observed_at"],
             int(record["asserted_price_e8"]),
@@ -939,7 +949,7 @@ class EthIntelligence(gl.Contract):
         self.snap_max_age[sid] = u256(int(self.max_age_s))
         self.snapshots[sid] = canonical_json(snapshot)
         self.submitters[sid] = sender
-        self.submitted_at[sid] = gl.message_raw["datetime"]
+        self.submitted_at[sid] = gl.message.raw["datetime"]
         self.status[sid] = "SUBMITTED"
         self.ids.append(sid)
         return sid
@@ -989,13 +999,13 @@ class EthIntelligence(gl.Contract):
         prompt = build_prompt(snapshot, quality, layers)
 
         def leader_fn():
-            raw = gl.nondet.exec_prompt(prompt, response_format="json")
+            raw = _ask_json(prompt)
             return normalize_result(raw, snapshot)
 
         def validator_fn(leaders_res) -> bool:
             return validator_decision(leaders_res, leader_fn, snapshot)
 
-        result = gl.vm.run_nondet_unsafe(leader_fn, validator_fn)
+        result = gl.vm.run_nondet(leader_fn, validator_fn)
 
         cap_structure = conviction_cap(quality)
         cap_layers = layer_conviction_cap(layers)
@@ -1009,7 +1019,7 @@ class EthIntelligence(gl.Contract):
             "snapshot_id": snapshot_id,
             "schema_version": SCHEMA_VERSION,
             "prompt_version": PROMPT_VERSION,
-            "analyzed_at": gl.message_raw["datetime"],
+            "analyzed_at": gl.message.raw["datetime"],
             "analyst": gl.message.sender_address.as_hex,
             "submitter": self.submitters[snapshot_id],
             "bounty_ref": snapshot["meta"].get("bounty_ref", ""),
